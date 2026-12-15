@@ -8,10 +8,12 @@
 //! - [`resolver`]  — expand a parsed sheet into virtual tracks
 
 pub mod decoder;
+pub mod flac;
 pub mod model;
 pub mod parser;
 pub mod resolver;
 
+pub use flac::{extract_cue_sheet, FlacCueExtractorError};
 pub use model::{CueFile, CueParseError, CueSheet, CueTrack};
 pub use parser::CueSheetParser;
 pub use resolver::{CueResolver, DurationSource, ResolveError, ResolvedTrack};

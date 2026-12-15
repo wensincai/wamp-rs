@@ -1,0 +1,13 @@
+[package]
+name = "wamp-skin"
+description = "Winamp 2.x classic skin (.wsz) engine: archive, sprites, style parsing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+encoding_rs.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }

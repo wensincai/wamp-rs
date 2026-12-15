@@ -162,17 +162,20 @@ cp1251/shift-jis/cp1252 样本保证检测器行为对拍）。
 - [x] `resolver`：`DurationSource` trait 抽象时长探测（M4 由 symphonia 实现），
       绝对路径/Windows 路径 basename 回退
 - [x] 测试：`WampTests/CueSheet/CueSheetParserTests.swift` 23 个用例全部移植 + fixture 拷贝
-- [ ] M1.5（下轮）：`flac` 模块（内嵌 CUESHEET 提取）+ FlacCueExtractorTests 移植
+- [x] M1.5：`flac` 模块（内嵌 CUESHEET 提取，手写 metadata block 扫描）+ FlacCueExtractorTests 移植
 
 验收：`cargo test -p wamp-cue` 全绿，且与 Swift 测试断言逐条对拍。
 
-### M2 — wamp-skin：皮肤引擎
-- zip 防炸弹解包（单 entry 32MB / 总量 96MB 上限，损坏 entry 跳过）
-- BMP/PNG 解码 → RGBA 缓冲（不再依赖 CGImage）
-- `SpriteCatalog` 常量表移植（60+ sprite）
-- pledit.txt/viscolor.txt/region.txt/eqmain 取色解析
-- nums_ex 级联覆盖 "numbers"
-- 用 `skins/base-2.91.wsz` 等 4 个真实皮肤做集成测试
+### M2 — wamp-skin：皮肤引擎（本轮完成）
+- [x] zip 防炸弹解包（单 entry 32MB / 总量 96MB 上限，损坏 entry 跳过）
+- [x] BMP/PNG 解码 → RGBA 缓冲（`image` crate，不再依赖 CGImage；行序统一为
+      Winamp 顶向下，因此全链路无需 Y 翻转）
+- [x] `SpriteCatalog` 常量表移植（60+ sprite，坐标含 clamp 边界）
+- [x] pledit.txt/viscolor.txt/region.txt/eqmain 取色解析
+- [x] nums_ex 级联覆盖 "numbers"
+- [x] 用 `skins/base-2.91.wsz` 等 4 个真实皮肤做集成测试
+  （注意：真实皮肤存在尺寸偏差，如 Blue Plasma 的 volume.bmp 为 428 高而非标准 433，
+  渲染时需裁剪 —— 测试容差 ≤16px）
 - 验收：解析 4 个捆绑皮肤无错误，sprite 切片尺寸与 Swift 侧一致（快照测试）
 
 ### M3 — wamp-playlist：播放列表
