@@ -115,15 +115,16 @@ fn utf16_strict(data: &[u8], little_endian: bool) -> Result<String, CueParseErro
     if !data.len().is_multiple_of(2) {
         return Err(CueParseError::Encoding);
     }
-    let units: Vec<u16> = data
-        .chunks_exact(2)
-        .map(|pair| {
-            if little_endian {
-                u16::from_le_bytes([pair[0], pair[1]])
-            } else {
-                u16::from_be_bytes([pair[0], pair[1]])
-            }
-        })
-        .collect();
+    let mut units = Vec::with_capacity(data.len() / 2);
+    let mut i = 0;
+    while i < data.len() {
+        let u = if little_endian {
+            u16::from_le_bytes([data[i], data[i + 1]])
+        } else {
+            u16::from_be_bytes([data[i], data[i + 1]])
+        };
+        units.push(u);
+        i += 2;
+    }
     String::from_utf16(&units).map_err(|_| CueParseError::Encoding)
 }
