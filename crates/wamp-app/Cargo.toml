@@ -1,0 +1,22 @@
+[package]
+name = "wamp-app"
+description = "Platform shell for wamp-rs: media keys, tray, dialogs and hotkeys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+log.workspace = true
+env_logger = "0.11"
+wamp-cue = { path = "../wamp-cue" }
+wamp-skin = { path = "../wamp-skin" }
+wamp-playlist = { path = "../wamp-playlist" }
+wamp-audio = { path = "../wamp-audio" }
+wamp-ui = { path = "../wamp-ui" }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+souvlaki.workspace = true
+tray-icon.workspace = true
+rfd.workspace = true
+winit.workspace = true

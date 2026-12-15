@@ -4,3 +4,8 @@ Cargo.lock.bak
 *.exe.user
 .DS_Store
 Thumbs.db
+/dist/
+_prototype/*.miora
+_prototype/dump_*.png
+_prototype/clean_screen.png
+_prototype/final_check*.png

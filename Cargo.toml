@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/wamp-cue", "crates/wamp-skin"]
+members = ["crates/wamp-cue", "crates/wamp-skin", "crates/wamp-playlist", "crates/wamp-audio", "crates/wamp-ui", "crates/wamp-app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,19 @@ rust-version = "1.75"
 thiserror = "2"
 encoding_rs = "0.8"
 chardetng = "0.1"
+log = "0.4"
+symphonia = { version = "0.5", features = ["mp3", "flac", "aac", "wav", "aiff", "isomp4"] }
+ape-decoder = "0.3"
+cpal = "0.15"
+rustfft = "6"
+rubato = "0.16"
+winit = "0.30"
+softbuffer = "0.4"
+souvlaki = "0.7"
+tray-icon = "0.17"
+rfd = "0.15"
+image = "0.25"
+ab_glyph = "0.2"
 
 [profile.release]
 lto = "thin"

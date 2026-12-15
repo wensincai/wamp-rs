@@ -1,0 +1,19 @@
+[package]
+name = "wamp-audio"
+description = "Audio decoding, DSP and gapless playback engine for wamp-rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+log.workspace = true
+symphonia.workspace = true
+ape-decoder.workspace = true
+cpal.workspace = true
+rustfft.workspace = true
+wamp-cue = { path = "../wamp-cue" }
+wamp-playlist = { path = "../wamp-playlist" }
+
+[dev-dependencies]

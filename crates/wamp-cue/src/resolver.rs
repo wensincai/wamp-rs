@@ -53,7 +53,7 @@ impl CueResolver {
     /// - Cues ripped elsewhere often carry absolute (or Windows-style) FILE
     ///   paths while the audio sits right next to the `.cue` — retried with
     ///   just the basename, like Winamp/foobar do.
-    pub fn resolve_tracks<S: DurationSource>(
+    pub fn resolve_tracks<S: DurationSource + ?Sized>(
         cue: &CueSheet,
         cue_dir: &Path,
         source: &S,

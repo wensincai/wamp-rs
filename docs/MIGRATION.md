@@ -35,7 +35,7 @@ wamp 的代码可以清晰地切成四层，每层的跨平台难度截然不同
 | ZIP 解包（.wsz） | `zip` crate | 成熟、支持 deflate、可逐 entry 读 | `flate2` 手写 |
 | BMP 解码 | `image` crate | 支持 8 位调色板 BMP（Winamp 皮肤全部是这种），也顺带支持皮肤里的 PNG | 手写 BMP 解析器（更薄，备选） |
 | 文本编码 | `encoding_rs` + `chardetng` | WHATWG 编码集（CP1251/1252/Shift-JIS/UTF-16 BOM 全覆盖）；chardetng 是 Firefox 的统计检测器，替代 Swift 侧 NSString 启发式 | `chardetng` 不可用时退化为候选链严格解码 |
-| 音频解码 | `symphonia`（bundle-full） | MP3/FLAC/AAC(M4A)/WAV/AIFF 全覆盖，纯 Rust、无系统依赖 | FFmpeg 绑定（重、依赖 C） |
+| 音频解码 | `symphonia` + `ape-decoder` | MP3/FLAC/AAC(M4A)/WAV/AIFF/OGG 由 symphonia 解码，APE 由纯 Rust `ape-decoder` 解码；无系统依赖 | FFmpeg 绑定（重、依赖 C） |
 | 音频输出 | `cpal` | Windows WASAPI + macOS CoreAudio，事实标准 | `rodio`（太高层，无法做分段调度） |
 | FFT | `rustfft` | 纯 Rust，32-bin 频谱绰绰有余 | `realfft` |
 | EQ | 手写 biquad（RBJ cookbook） | AVAudioUnitEQ 的 10 段 peaking 滤波器逐段对齐，便于对拍 | `biquad` crate |
@@ -178,33 +178,39 @@ cp1251/shift-jis/cp1252 样本保证检测器行为对拍）。
   渲染时需裁剪 —— 测试容差 ≤16px）
 - 验收：解析 4 个捆绑皮肤无错误，sprite 切片尺寸与 Swift 侧一致（快照测试）
 
-### M3 — wamp-playlist：播放列表
-- Track 模型、M3U/M3U8 解析（含绝对/相对路径、UTF-8/系统编码）
-- PlaylistManager：shuffle/repeat/auto-advance、CUE 虚拟轨道并入
-- JumpFilter（前缀→词边界→子串三级排序）
-- StateManager：JSON 持久化（serde 对齐原格式字段）
-- 移植对应全部 Xcode 测试
+### M3 — wamp-playlist：播放列表（✅ 完成）
+- [x] Track 模型、M3U/M3U8/PLS 解析（含绝对/相对路径、UTF-8/系统编码）
+- [x] PlaylistManager：shuffle/repeat/auto-advance、CUE 虚拟轨道并入、gapless 链推进
+- [x] JumpFilter（前缀→词边界→子串三级排序）
+- [x] StateManager：JSON 持久化（serde camelCase 对齐原格式字段）
+- [x] 移植对应全部 Xcode 测试
 - 验收：`cargo test -p wamp-playlist` 全绿；10k 轨道 Jump 搜索 <16ms（对齐原指标）
 
-### M4 — wamp-audio：音频引擎
-- cpal 输出流（WASAPI/CoreAudio），f32 交错样本
-- symphonia 解码 MP3/FLAC/AAC/WAV/AIFF，实现 `DurationSource`
-- DSP 图：preamp → 10× peaking biquad → volume/balance → 输出
-- rustfft 32-bin 频谱（对齐 32Hz–16kHz 对数分带、0.5 压缩、+4.5dB 增益）
-- **gapless 分段调度**（§3.3）+ seek/repeat-one 语义
-- 验收：无 UI 下 headless 播放 CUE 专辑，段边界采样连续无爆音（离线渲染比对）
+### M4 — wamp-audio：音频引擎（✅ 完成）
+- [x] cpal 输出流（WASAPI/CoreAudio），f32/i16/u16 交错样本，无设备时 headless 降级
+- [x] symphonia 解码 MP3/FLAC/AAC/WAV/AIFF，实现 `DurationSource` + `MediaSource`
+- [x] DSP 图：preamp → 10× peaking/shelf biquad（RBJ cookbook，对齐 Swift 频率表）→ volume/balance
+- [x] rustfft 频谱（对齐 Swift：32Hz–16kHz 对数分带、Hann 窗、0.5 压缩、+4.5dB 增益、clamp 1）
+- [x] **gapless 分段调度**（§3.3）：预取 + 无静音段边界 + `gaplessChained` 事件；seek/repeat-one 语义
+- [x] 线性重采样（文件采样率 ≠ 设备采样率时）、单/双声道映射
+- 验收：headless 渲染段边界采样连续（离线比对）、M3↔M4 trait 集成测试全绿
 
-### M5 — wamp-ui：皮肤驱动 UI
-- winit 无边框 275×116 主窗 + EQ/Playlist 窗，softbuffer 软渲染
-- sprite blit、位图字体 LCD、七段数字、频谱条
-- 磁性停靠、Double Size、shade 模式
-- 验收：base-2.91 皮肤逐像素与原项目截图对比（容差 ≤1px）
+### M5 — wamp-ui：皮肤驱动 UI（✅ 完成）
+- [x] 设备无关软渲染器 `Framebuffer`：sprite blit（透明键跳过）、整数缩放、矩形填充
+- [x] 七段数字时间、位图字体 LCD、频谱条（viscolor 调色板）
+- [x] `viewport` 组合器：main 275×116 / EQ 275×116 / Playlist 275×232 三窗，全部 sprite 坐标对齐 Webamp/Swift
+- [x] winit 0.30 + softbuffer 0.4 三窗壳（desktop cfg 门控），`PanelRenderer` 抽象
+- [x] 高保真 HTML 交互原型（`_prototype/`，base-2.91 真实贴图切片）
+- 验收：base-2.91 皮肤渲染回归 8 项（透明键不泄漏、Double Size 2× 最近邻、三窗尺寸/滑块/选中行、逐像素 sprite 完整性）；真机窗口观感需手动确认
 
-### M6 — wamp-app：平台壳
-- souvlaki 媒体键/SMTC/Now Playing，tray-icon，rfd 对话框
-- 平台热键（macOS CGEvent / Windows RegisterHotKey）
-- macOS Music 库导入（cfg 门控）
-- 验收：两平台手动验收清单（媒体键、托盘、对话框、恢复状态）
+### M6 — wamp-app：平台壳（✅ 完成）
+- [x] `AppState` 状态机：媒体键 / 托盘菜单 / 热键 → `ShellAction` → playlist + engine（设备无关、可测试）
+- [x] souvlaki 0.7 媒体控制 / Now Playing 通道（SMTC / MPRIS），attach 失败时优雅降级
+- [x] tray-icon 托盘图标 + rfd 文件对话框（音频/CUE/M3U/皮肤过滤器、拖放路径分类）
+- [x] 全局热键绑定表（媒体键 + Ctrl+Alt 自定义键）
+- [x] `wamp` 二进制入口：连接真实 cpal 设备，无设备时 headless 降级；内嵌 base-2.91 皮肤开箱即用
+- 验收：20 项单元测试 + 5 项端到端测试（媒体键→状态、托盘→状态、音量/位置通知、拖放路由）；两平台真机手动验收清单（媒体键、托盘、对话框、状态恢复）待执行
+- 注：macOS Music 库导入延至 M7（cfg 门控）
 
 ### M7 — 打磨
 - 换肤原子性、窗口状态恢复、性能剖析（目标：暂停 ≈0% CPU）

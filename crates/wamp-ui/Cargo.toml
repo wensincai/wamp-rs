@@ -1,0 +1,20 @@
+[package]
+name = "wamp-ui"
+description = "Winamp 2.x skinned UI: software renderer, sprite blitting and winit windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+log.workspace = true
+wamp-skin = { path = "../wamp-skin" }
+image.workspace = true
+ab_glyph.workspace = true
+
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+winit.workspace = true
+softbuffer.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
