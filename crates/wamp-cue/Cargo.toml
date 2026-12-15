@@ -1,0 +1,14 @@
+[package]
+name = "wamp-cue"
+description = "CUE sheet parsing, encoding detection and virtual-track resolution for wamp-rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+encoding_rs.workspace = true
+chardetng.workspace = true
+
+[dev-dependencies]
