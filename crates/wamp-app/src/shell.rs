@@ -14,8 +14,10 @@ use std::time::{Duration, Instant};
 use wamp_audio::AudioEngine;
 use wamp_playlist::PlaybackBackend;
 use wamp_skin::{SkinModel, SkinParser};
-use wamp_ui::interaction::{hit, Hit};
-use wamp_ui::viewport::{render_eq, render_main, render_playlist, UiState};
+use wamp_ui::interaction::{hit, hit_main, Hit};
+use wamp_ui::viewport::{
+    render_eq, render_main, render_playlist, render_visualizer, UiState, VisMode,
+};
 use wamp_ui::window::{run, DrawArgs, Panel, PanelRenderer, UiEvent};
 
 /// Default skin embedded at compile time so the app is usable without an
@@ -41,6 +43,10 @@ pub struct AppRenderer {
     selected_rows: Vec<usize>,
     last_click: Option<(usize, Instant)>,
     sort_mode: usize,
+    /// Fullscreen oscilloscope window (double-click the small vis area).
+    visualizer_open: bool,
+    /// What the main window's 76×16 area shows by default.
+    vis_mode: VisMode,
 }
 
 impl AppRenderer {
@@ -72,6 +78,8 @@ impl AppRenderer {
             selected_rows: Vec::new(),
             last_click: None,
             sort_mode: 0,
+            visualizer_open: false,
+            vis_mode: VisMode::Waveform,
         }
     }
 
@@ -118,6 +126,8 @@ impl AppRenderer {
             eq_bands: *self.app.eq_bands(),
             preamp: self.app.preamp(),
             spectrum: backend.spectrum_data(),
+            waveform: backend.waveform_data(),
+            vis_mode: self.vis_mode,
             track_rows: rows,
             selected_row: self.app.playlist.current_index.max(0) as usize,
             selected_rows: self.selected_rows.clone(),
@@ -182,7 +192,7 @@ impl AppRenderer {
         let (w, h) = match panel {
             Panel::Main => (275, 116),
             Panel::Eq => (275, 116),
-            Panel::Playlist => (275, 232),
+            Panel::Playlist | Panel::Visualizer => (275, 232),
         };
         let rows = self.app.playlist.filtered_tracks().len();
         let action = hit(panel, x, y, w, h, rows);
@@ -203,6 +213,14 @@ impl AppRenderer {
                 self.app.apply(ShellAction::Next);
             }
             Hit::Eject | Hit::PlAddFile => self.open_media_files(),
+            Hit::VisArea => {
+                // Classic Winamp behaviour: a single click cycles the small
+                // visualization between oscilloscope and spectrum bars.
+                self.vis_mode = match self.vis_mode {
+                    VisMode::Waveform => VisMode::Spectrum,
+                    VisMode::Spectrum => VisMode::Waveform,
+                };
+            }
             Hit::Shuffle => self.app.shuffle(),
             Hit::Repeat => self.app.cycle_repeat(),
             Hit::EqToggle => self.app.toggle_eq_window(),
@@ -324,21 +342,45 @@ impl PanelRenderer for AppRenderer {
             Panel::Playlist => {
                 render_playlist(&self.skin, &st, args.width, args.height, args.scale.max(1))
             }
+            Panel::Visualizer => {
+                render_visualizer(&self.skin, &st, args.width, args.height, args.scale.max(1))
+            }
         }
     }
 
     fn on_event(&mut self, event: &UiEvent) {
         match event {
-            UiEvent::PointerDown { panel, x, y } => self.pointer_down(*panel, *x, *y),
+            UiEvent::PointerDown { panel, x, y } => {
+                if *panel == Panel::Visualizer {
+                    // Any click on the fullscreen scope closes it.
+                    self.visualizer_open = false;
+                } else {
+                    self.pointer_down(*panel, *x, *y);
+                }
+            }
+            UiEvent::DoubleClick { panel, x, y } => match panel {
+                Panel::Main => {
+                    if hit_main(*x, *y) == Hit::VisArea {
+                        self.visualizer_open = true;
+                    }
+                }
+                Panel::Visualizer => self.visualizer_open = false,
+                _ => {}
+            },
             UiEvent::PointerMove { panel, x, y } => self.pointer_move(*panel, *x, *y),
             UiEvent::PointerUp { .. } => self.drag = None,
+            UiEvent::Key('\u{1b}') => self.visualizer_open = false,
             UiEvent::Key(' ') => {
                 self.app.apply(ShellAction::TogglePlayPause);
+            }
+            UiEvent::Key('v') | UiEvent::Key('V') => {
+                self.visualizer_open = !self.visualizer_open;
             }
             UiEvent::Key(_) => {}
             UiEvent::PanelClosed(panel) => match panel {
                 Panel::Eq => self.app.set_eq_window_visible(false),
                 Panel::Playlist => self.app.set_playlist_window_visible(false),
+                Panel::Visualizer => self.visualizer_open = false,
                 Panel::Main => {}
             },
             UiEvent::Quit => {}
@@ -351,6 +393,7 @@ impl PanelRenderer for AppRenderer {
             Panel::Main => main,
             Panel::Eq => eq,
             Panel::Playlist => playlist,
+            Panel::Visualizer => self.visualizer_open,
         }
     }
 }

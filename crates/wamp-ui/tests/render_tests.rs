@@ -198,3 +198,71 @@ fn playlist_renders_chinese_titles_with_fallback_font() {
     }
     assert!(ink > 150, "Chinese title did not render, ink px={}", ink);
 }
+
+#[test]
+fn main_window_defaults_to_small_waveform_scope() {
+    let skin = load_skin();
+    let st = UiState {
+        waveform: (0..1024).map(|i| (i as f32 * 0.1).sin()).collect(),
+        ..Default::default()
+    };
+    let fb = render_main(&skin, &st, 1);
+    // The 76x16 vis area at (24,43) must have a bright amplitude-ramped
+    // trace above and below the center line, not just the baked dotted grid.
+    let mut bright = 0;
+    for y in 43..59 {
+        for x in 24..100 {
+            let p = fb.pixel(x, y);
+            if p.g > 100 || p.r > 100 {
+                bright += 1;
+            }
+        }
+    }
+    assert!(
+        bright > 40,
+        "small waveform trace not drawn ({} px)",
+        bright
+    );
+    // A spectrum-mode snapshot still draws bars (regression on the switch).
+    use wamp_ui::viewport::VisMode;
+    let spec = UiState {
+        vis_mode: VisMode::Spectrum,
+        spectrum: vec![1.0; 19],
+        ..Default::default()
+    };
+    let fb2 = render_main(&skin, &spec, 1);
+    let mut lit = 0;
+    for y in 43..59 {
+        for x in 24..100 {
+            if fb2.pixel(x, y) != fb.pixel(x, y) {
+                lit += 1;
+            }
+        }
+    }
+    assert!(lit > 10, "spectrum mode should differ from scope mode");
+}
+
+#[test]
+fn fullscreen_visualizer_covers_requested_surface() {
+    use wamp_ui::viewport::render_visualizer;
+    let skin = load_skin();
+    let st = UiState {
+        title: "WAMP-rs Visualizer".into(),
+        waveform: (0..1024).map(|i| (i as f32 * 0.08).sin()).collect(),
+        spectrum: vec![0.6; 19],
+        playing: true,
+        ..Default::default()
+    };
+    let fb = render_visualizer(&skin, &st, 640, 360, 2);
+    assert_eq!((fb.width, fb.height), (1280, 720));
+    let mut colored = 0;
+    for y in 0..720 {
+        for x in 0..1280 {
+            let p = fb.pixel(x, y);
+            if p != Rgb8::new(0, 0, 0) && p != Rgb8::new(0, 48, 0) {
+                colored += 1;
+            }
+        }
+    }
+    assert!(colored > 5000, "visualizer mostly empty ({} px)", colored);
+}

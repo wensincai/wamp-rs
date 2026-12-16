@@ -15,6 +15,16 @@ pub const MAIN_H: u32 = 116;
 pub const EQ_H: u32 = 116;
 pub const PLAYLIST_W: u32 = 275;
 
+/// What the main window's 76×16 visualization area shows by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VisMode {
+    /// Oscilloscope-style time-domain trace (default).
+    #[default]
+    Waveform,
+    /// Classic 19-bar spectrum analyzer.
+    Spectrum,
+}
+
 /// Snapshot of everything the three windows draw. Kept plain/Copy-friendly
 /// so tests can construct it without a live audio engine.
 #[derive(Debug, Clone)]
@@ -37,6 +47,9 @@ pub struct UiState {
     pub eq_bands: [f32; 10],
     pub preamp: f32,
     pub spectrum: Vec<f32>,
+    /// Most recent decoded mono samples (oldest → newest), for the scope.
+    pub waveform: Vec<f32>,
+    pub vis_mode: VisMode,
     pub track_rows: Vec<(String, String)>, // (number, "title"), duration omitted in compositor
     pub selected_row: usize,
     /// Extra highlighted rows (multi-select); empty falls back to `selected_row`.
@@ -66,6 +79,8 @@ impl Default for UiState {
             eq_bands: [0.0; 10],
             preamp: 0.0,
             spectrum: Vec::new(),
+            waveform: Vec::new(),
+            vis_mode: VisMode::Waveform,
             track_rows: Vec::new(),
             selected_row: 0,
             selected_rows: Vec::new(),
@@ -118,8 +133,10 @@ pub fn render_main(skin: &SkinModel, state: &UiState, scale: u32) -> Framebuffer
         );
     }
 
-    // Spectrum bars (76×16 at x=24,y=43). Colors from viscolor palette.
-    draw_spectrum(&mut fb, skin, state, s);
+    // Visualization area (76×16 at x=24,y=43): small oscilloscope trace by
+    // default, classic spectrum bars when switched. Double-clicking this
+    // area opens the fullscreen visualizer (see `render_visualizer`).
+    draw_visualization(&mut fb, skin, state, s);
 
     // Mono / stereo indicators (Webamp coords: stereo x=239, mono x=212, y=41)
     let stereo_key = if state.stereo {
@@ -269,6 +286,125 @@ pub fn render_main(skin: &SkinModel, state: &UiState, scale: u32) -> Framebuffer
     }
 
     fb
+}
+
+/// Green → yellow → red amplitude ramp for the oscilloscope trace.
+///
+/// `viscolor.txt` is a spectrum-bar palette whose first entries can be black
+/// (they are used for the analyzer background), so it is unsuitable as an
+/// amplitude ramp: quiet samples would silently vanish and text drawn in
+/// `viscolors[0]` would be invisible.
+fn scope_palette() -> Vec<Rgb8> {
+    (0..24)
+        .map(|i| {
+            let t = i as f32 / 23.0;
+            if t < 0.5 {
+                let u = t / 0.5;
+                Rgb8::new((240.0 * u) as u8, 226, 0)
+            } else {
+                let v = (t - 0.5) / 0.5;
+                Rgb8::new(240, (226.0 * (1.0 - v)) as u8, 0)
+            }
+        })
+        .collect()
+}
+
+fn vis_palette(skin: &SkinModel) -> Vec<Rgb8> {
+    if skin.viscolors.is_empty() {
+        vec![
+            Rgb8::new(0, 192, 0),
+            Rgb8::new(224, 224, 0),
+            Rgb8::new(224, 0, 0),
+        ]
+    } else {
+        skin.viscolors.clone()
+    }
+}
+
+fn palette_at(palette: &[Rgb8], t: f32) -> Rgb8 {
+    let i = (t.clamp(0.0, 1.0) * (palette.len() - 1) as f32).round() as usize;
+    palette[i.min(palette.len() - 1)]
+}
+
+/// Dispatch the 76×16 main-window visualization area.
+fn draw_visualization(fb: &mut Framebuffer, skin: &SkinModel, state: &UiState, scale: u32) {
+    match state.vis_mode {
+        VisMode::Spectrum => draw_spectrum(fb, skin, state, scale),
+        VisMode::Waveform => draw_waveform(
+            fb,
+            &scope_palette(),
+            &state.waveform,
+            WaveformArea {
+                x0: 24,
+                y0: 43,
+                w: 76,
+                h: 16,
+                scale,
+            },
+        ),
+    }
+}
+
+/// Where an oscilloscope trace is drawn, in logical skin pixels.
+struct WaveformArea {
+    x0: i32,
+    y0: i32,
+    w: i32,
+    h: i32,
+    scale: u32,
+}
+
+/// Oscilloscope trace: one min/max envelope column per logical pixel.
+///
+/// Coordinates are logical skin pixels; `scale` is the integer HiDPI factor.
+/// The center line stays faintly visible during silence so the scope never
+/// looks broken, and the trace colour follows an amplitude ramp.
+fn draw_waveform(fb: &mut Framebuffer, palette: &[Rgb8], samples: &[f32], area: WaveformArea) {
+    let WaveformArea {
+        x0,
+        y0,
+        w,
+        h,
+        scale,
+    } = area;
+    let s = scale.max(1) as i32;
+    let center = y0 + h / 2;
+    let dim = Rgb8::new(0, 64, 0);
+    fb.fill_rect(
+        x0 * s,
+        center * s,
+        (w.max(0) as u32) * s as u32,
+        s as u32,
+        dim,
+    );
+    if samples.is_empty() || w <= 0 || h <= 0 {
+        return;
+    }
+    let half = (h / 2).max(1) as f32;
+    for col in 0..w {
+        let start = col as usize * samples.len() / w as usize;
+        let end = ((col + 1) as usize * samples.len() / w as usize).max(start + 1);
+        let end = end.min(samples.len());
+        let mut lo = 0.0f32;
+        let mut hi = 0.0f32;
+        for &v in &samples[start..end] {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+        let amp = lo.abs().max(hi.abs()).clamp(0.0, 1.0);
+        let top = center as f32 - hi.clamp(-1.0, 1.0) * half;
+        let bottom = center as f32 - lo.clamp(-1.0, 1.0) * half;
+        let yt = top.round().max(y0 as f32).min((y0 + h - 1) as f32) as i32;
+        let yb = bottom.round().max(yt as f32).min((y0 + h - 1) as f32) as i32;
+        let col_px = (x0 + col) * s;
+        fb.fill_rect(
+            col_px,
+            yt * s,
+            s as u32,
+            ((yb - yt + 1).max(1) as u32) * s as u32,
+            palette_at(palette, amp),
+        );
+    }
 }
 
 fn draw_spectrum(fb: &mut Framebuffer, skin: &SkinModel, state: &UiState, scale: u32) {
@@ -535,6 +671,153 @@ pub fn render_playlist(
     fb
 }
 
+/// Render a fullscreen oscilloscope / spectrum window.
+///
+/// Opened by double-clicking the main window's small visualization area.
+/// `width`/`height` are logical pixels supplied by the window shell (the
+/// display size divided by the integer HiDPI scale); the framebuffer is
+/// `width * scale` by `height * scale` physical pixels.
+pub fn render_visualizer(
+    skin: &SkinModel,
+    state: &UiState,
+    width: u32,
+    height: u32,
+    scale: u32,
+) -> Framebuffer {
+    let s = scale.max(1) as i32;
+    let w = width as i32;
+    let h = height as i32;
+    let mut fb = Framebuffer::new(width * scale.max(1), height * scale.max(1));
+    fb.clear(Rgb8::new(0, 0, 0));
+    let palette = vis_palette(skin);
+    let scope = scope_palette();
+
+    // Faint dotted grid, matching the classic analyzer background.
+    let grid = Rgb8::new(0, 48, 0);
+    let mut gy = 0;
+    while gy < h {
+        let mut gx = 0;
+        while gx < w {
+            fb.fill_rect(gx * s, gy * s, s as u32, s as u32, grid);
+            gx += 16;
+        }
+        gy += 16;
+    }
+
+    let pad = 24;
+    let title_scale = scale.max(1) * 2;
+    let text_scale = scale.max(1);
+    draw_text(
+        &mut fb,
+        skin,
+        &state.title,
+        pad * s,
+        12 * s,
+        TextStyle {
+            scale: title_scale,
+            color: palette_at(&scope, 0.0),
+            clip_right: (w - pad) * s,
+        },
+    );
+    let status = if state.paused {
+        "PAUSED"
+    } else if state.playing {
+        "PLAYING"
+    } else {
+        "STOPPED"
+    };
+    let info = format!(
+        "{}   {} kbps   {} kHz   {}",
+        mmss(state.time_secs),
+        state.bitrate,
+        state.sample_rate_khz,
+        status
+    );
+    draw_text(
+        &mut fb,
+        skin,
+        &info,
+        pad * s,
+        44 * s,
+        TextStyle {
+            scale: text_scale,
+            color: Rgb8::new(0, 160, 0),
+            clip_right: (w - pad) * s,
+        },
+    );
+
+    // Main scope: as wide as the display, most of its height.
+    let scope_y = 60;
+    let scope_h = (h - scope_y - 110).max(40);
+    draw_waveform(
+        &mut fb,
+        &scope,
+        &state.waveform,
+        WaveformArea {
+            x0: pad,
+            y0: scope_y,
+            w: (w - 2 * pad).max(1),
+            h: scope_h,
+            scale: scale.max(1),
+        },
+    );
+    // Scope frame + center marker.
+    let frame = Rgb8::new(0, 96, 0);
+    fb.fill_rect(
+        pad * s,
+        scope_y * s,
+        ((w - 2 * pad).max(1) as u32) * s as u32,
+        s as u32,
+        frame,
+    );
+    fb.fill_rect(
+        pad * s,
+        (scope_y + scope_h) * s,
+        ((w - 2 * pad).max(1) as u32) * s as u32,
+        s as u32,
+        frame,
+    );
+
+    // Spectrum strip below the scope: magnified version of the 19 bars.
+    let spec_y = scope_y + scope_h + 18;
+    let spec_h = (h - spec_y - 40).max(16);
+    let bars = state.spectrum.len().min(76);
+    if bars > 0 {
+        let bw = (w - 2 * pad) as f32 / bars as f32;
+        for i in 0..bars {
+            let v = state.spectrum[i].clamp(0.0, 1.0);
+            let bh = (v * spec_h as f32).round().max(0.0) as u32;
+            if bh == 0 {
+                continue;
+            }
+            let bx = (pad as f32 + i as f32 * bw).round() as i32;
+            let by = spec_y + spec_h - bh as i32;
+            let col = palette_at(&palette, v);
+            fb.fill_rect(
+                bx * s,
+                by * s,
+                (bw.round().max(1.0) as u32) * s as u32,
+                bh * s as u32,
+                col,
+            );
+        }
+    }
+
+    draw_text(
+        &mut fb,
+        skin,
+        "DOUBLE-CLICK OR ESC TO EXIT   /   SPACE TO PLAY OR PAUSE",
+        pad * s,
+        (h - 28) * s,
+        TextStyle {
+            scale: text_scale,
+            color: Rgb8::new(0, 128, 0),
+            clip_right: (w - pad) * s,
+        },
+    );
+    fb
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,6 +876,7 @@ mod tests {
         let skin = empty_skin();
         let st = UiState {
             spectrum: vec![1.0; 76],
+            vis_mode: VisMode::Spectrum,
             ..Default::default()
         };
         let fb = render_main(&skin, &st, 1);

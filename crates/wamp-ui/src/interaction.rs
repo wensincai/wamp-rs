@@ -31,6 +31,8 @@ pub enum Hit {
     Repeat,
     EqToggle,
     PlaylistToggle,
+    /// The 76×16 visualization area (double-click opens the fullscreen scope).
+    VisArea,
     Seek(f32),
     Volume(f32),
     Balance(f32),
@@ -85,6 +87,11 @@ pub fn hit_main(x: i32, y: i32) -> Hit {
         if (210..238).contains(&x) {
             return Hit::Repeat;
         }
+    }
+    // Visualization area: 76×16 at (24,43). Kept before the other hit zones
+    // so the scope's double-click is not swallowed by a control.
+    if in_rect(x, y, 24, 43, 76, 16) {
+        return Hit::VisArea;
     }
     // EQ / PL window toggles: 23×12 at (219, 58) / (242, 58).
     if (58..70).contains(&y) {
@@ -217,6 +224,9 @@ pub fn hit(panel: Panel, x: i32, y: i32, width: i32, height: i32, row_count: usi
         Panel::Main => hit_main(x, y),
         Panel::Eq => hit_eq(x, y),
         Panel::Playlist => hit_playlist(x, y, width, height, row_count),
+        // The fullscreen visualizer has no skinned controls; the app handles
+        // pointer presses on it directly.
+        Panel::Visualizer => Hit::None,
     }
 }
 
@@ -255,6 +265,16 @@ mod tests {
             Hit::Balance(b) => assert!(b.abs() < 0.1, "b={b}"),
             other => panic!("expected balance, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn main_visualization_area_is_hittable() {
+        assert_eq!(hit_main(24, 43), Hit::VisArea);
+        assert_eq!(hit_main(60, 50), Hit::VisArea);
+        assert_eq!(hit_main(99, 58), Hit::VisArea);
+        // Just outside the 76×16 area falls through to nothing / other hits.
+        assert_eq!(hit_main(23, 43), Hit::None);
+        assert_eq!(hit_main(100, 58), Hit::None);
     }
 
     #[test]

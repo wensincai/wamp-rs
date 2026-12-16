@@ -18,6 +18,9 @@ are being ported to a Rust workspace that builds on both platforms.
 - Gapless CUE playback for FLAC/APE + `.cue`, plus plain MP3, FLAC, AAC/M4A, WAV,
   AIFF and Ogg Vorbis
 - Software audio engine: 10-band equalizer, real-time FFT spectrum, resampling
+- Real-time oscilloscope: small waveform in the 76×16 vis area by default, double-click (or `V`) for a fullscreen wave + spectrum window; click the vis area to switch to spectrum bars, Esc / click to exit
+
+![Fullscreen oscilloscope](_prototype/visualizer.png)
 
 ## Goals
 

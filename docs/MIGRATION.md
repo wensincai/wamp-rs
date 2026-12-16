@@ -40,7 +40,7 @@ wamp 的代码可以清晰地切成四层，每层的跨平台难度截然不同
 | FFT | `rustfft` | 纯 Rust，32-bin 频谱绰绰有余 | `realfft` |
 | EQ | 手写 biquad（RBJ cookbook） | AVAudioUnitEQ 的 10 段 peaking 滤波器逐段对齐，便于对拍 | `biquad` crate |
 | 窗口/事件 | `winit` | 跨平台无边框小窗、DPI、事件循环 | tao |
-| 渲染 | `softbuffer`（软件帧缓冲） | 275×116 位图 UI 用 GPU 是浪费；softbuffer 直写窗口位图，像素级可控、HiDPI 缩放简单 | `wgpu`（M7 之后如需 HD 皮肤/全屏可视化再引入） |
+| 渲染 | `softbuffer`（软件帧缓冲） | 275×116 位图 UI 用 GPU 是浪费；softbuffer 直写窗口位图，像素级可控、HiDPI 缩放简单 | `wgpu`（M7 之后如需 HD 皮肤再引入；全屏示波器已用 softbuffer 实现） |
 | 媒体键/系统媒体控制 | `souvlaki` | 一套 API 覆盖 macOS MPNowPlayingInfoCenter + Windows SMTC | 各平台手写（各 ~150 行） |
 | 托盘 | `tray-icon` | winit 系生态配套 | — |
 | 文件对话框 | `rfd` | 跨平台原生对话框 | — |
@@ -198,6 +198,7 @@ cp1251/shift-jis/cp1252 样本保证检测器行为对拍）。
 ### M5 — wamp-ui：皮肤驱动 UI（✅ 完成）
 - [x] 设备无关软渲染器 `Framebuffer`：sprite blit（透明键跳过）、整数缩放、矩形填充
 - [x] 七段数字时间、位图字体 LCD、频谱条（viscolor 调色板）
+- [x] 76×16 可视化区默认小波形（时域示波器），单击切换波形/频谱；双击打开全屏示波器窗口
 - [x] `viewport` 组合器：main 275×116 / EQ 275×116 / Playlist 275×232 三窗，全部 sprite 坐标对齐 Webamp/Swift
 - [x] winit 0.30 + softbuffer 0.4 三窗壳（desktop cfg 门控），`PanelRenderer` 抽象
 - [x] 高保真 HTML 交互原型（`_prototype/`，base-2.91 真实贴图切片）
@@ -209,6 +210,7 @@ cp1251/shift-jis/cp1252 样本保证检测器行为对拍）。
 - [x] tray-icon 托盘图标 + rfd 文件对话框（音频/CUE/M3U/皮肤过滤器、拖放路径分类）
 - [x] 全局热键绑定表（媒体键 + Ctrl+Alt 自定义键）
 - [x] `wamp` 二进制入口：连接真实 cpal 设备，无设备时 headless 降级；内嵌 base-2.91 皮肤开箱即用
+- [x] 音频引擎 1024 样本 PCM 环形缓冲（`waveform_data()`），供小波形与全屏示波器实时取用；Esc / 点击 / 双击退出全屏，`V` 键切换
 - 验收：20 项单元测试 + 5 项端到端测试（媒体键→状态、托盘→状态、音量/位置通知、拖放路由）；两平台真机手动验收清单（媒体键、托盘、对话框、状态恢复）待执行
 - 注：macOS Music 库导入延至 M7（cfg 门控）
 

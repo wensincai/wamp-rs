@@ -22,6 +22,8 @@ use wamp_playlist::manager::{PlayState, PlaybackBackend, RepeatMode};
 /// Default spectrum bars (the skin's 19-bar analyzer).
 pub const DEFAULT_SPECTRUM_BARS: usize = 19;
 const FFT_SIZE: usize = 1024;
+/// Samples kept in the oscilloscope ring buffer exposed to the UI.
+pub const WAVEFORM_SAMPLES: usize = 1024;
 
 /// State shared between the control thread and the cpal callback.
 struct Shared {
@@ -31,6 +33,13 @@ struct Shared {
     gain: StereoGain,
     spectrum: Option<SpectrumAnalyzer>,
     spectrum_data: Vec<f32>,
+    /// Most recent decoded PCM (mono tap), oldest → newest after rotation.
+    waveform: Vec<f32>,
+    waveform_pos: usize,
+    /// FFT accumulation across audio callbacks (a callback is often shorter
+    /// than FFT_SIZE, so a single block is not enough to analyze).
+    fft_ring: Vec<f32>,
+    fft_pos: usize,
     repeat_mode: RepeatMode,
     play_state: PlayState,
     current_time: f64,
@@ -57,6 +66,10 @@ impl Shared {
                 sample_rate as f64,
             )),
             spectrum_data: vec![0.0; DEFAULT_SPECTRUM_BARS],
+            waveform: vec![0.0; WAVEFORM_SAMPLES],
+            waveform_pos: 0,
+            fft_ring: vec![0.0; FFT_SIZE],
+            fft_pos: 0,
             repeat_mode: RepeatMode::Off,
             play_state: PlayState::Stopped,
             current_time: 0.0,
@@ -101,8 +114,20 @@ impl Shared {
             let mono: Vec<f32> = (0..available / channels)
                 .map(|i| used[i * channels])
                 .collect();
-            if mono.len() >= FFT_SIZE {
-                self.spectrum_data = analyzer.analyze(&mono[..FFT_SIZE]);
+            // Feed the oscilloscope tap even when the block is too short for
+            // an FFT: a small visualization area only needs a few hundred
+            // recent samples, and the audio callback often renders <1024.
+            push_waveform(&mut self.waveform, &mut self.waveform_pos, &mono);
+            // Accumulate across callbacks: cpal commonly delivers 480
+            // frames at a time, so requiring one full 1024-frame block
+            // would leave the analyzer permanently silent.
+            for &sample in &mono {
+                self.fft_ring[self.fft_pos] = sample;
+                self.fft_pos += 1;
+                if self.fft_pos == self.fft_ring.len() {
+                    self.spectrum_data = analyzer.analyze(&self.fft_ring);
+                    self.fft_pos = 0;
+                }
             }
         }
 
@@ -229,6 +254,20 @@ impl AudioEngine {
             .clone()
     }
 
+    /// Most recent decoded mono samples, ordered oldest → newest.
+    ///
+    /// The UI treats this as an oscilloscope snapshot: it draws the trace
+    /// across the small visualization area (or a fullscreen window) while
+    /// playback continues to append new samples to the ring buffer.
+    pub fn waveform_data(&self) -> Vec<f32> {
+        let s = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let n = s.waveform.len();
+        let mut out = Vec::with_capacity(n);
+        out.extend_from_slice(&s.waveform[s.waveform_pos..]);
+        out.extend_from_slice(&s.waveform[..s.waveform_pos]);
+        out
+    }
+
     pub fn set_spectrum_bars(&self, bars: usize) {
         let bars = bars.clamp(1, FFT_SIZE / 2);
         let mut s = self.shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -238,6 +277,7 @@ impl AudioEngine {
             s.pipeline.output_rate() as f64,
         ));
         s.spectrum_data = vec![0.0; bars];
+        s.fft_pos = 0;
     }
 
     fn refresh_eq_state(&self) {
@@ -451,6 +491,17 @@ impl PlaybackBackend for AudioEngine {
     }
 }
 
+/// Append mono samples to a fixed-size oscilloscope ring buffer.
+fn push_waveform(ring: &mut [f32], pos: &mut usize, samples: &[f32]) {
+    if ring.is_empty() {
+        return;
+    }
+    for &sample in samples {
+        ring[*pos] = sample;
+        *pos = (*pos + 1) % ring.len();
+    }
+}
+
 fn build_stream(
     device: &Device,
     config: &StreamConfig,
@@ -490,5 +541,32 @@ where
         for (dst, src) in data.iter_mut().zip(f32_buf.iter()) {
             *dst = S::from_sample(*src);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waveform_ring_wraps_and_keeps_most_recent_samples() {
+        let mut ring = vec![0.0f32; 8];
+        let mut pos = 0;
+        push_waveform(&mut ring, &mut pos, &[1.0, 2.0, 3.0]);
+        push_waveform(&mut ring, &mut pos, &[4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]);
+        assert_eq!(pos, 2);
+        // Oldest → newest after rotation: the last 8 samples pushed.
+        let mut ordered = Vec::new();
+        ordered.extend_from_slice(&ring[pos..]);
+        ordered.extend_from_slice(&ring[..pos]);
+        assert_eq!(ordered, vec![3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]);
+    }
+
+    #[test]
+    fn waveform_rotation_matches_headless_engine_snapshot() {
+        let engine = AudioEngine::headless(44_100, 2);
+        // The buffer is zero-filled until the callback renders real audio.
+        assert_eq!(engine.waveform_data().len(), WAVEFORM_SAMPLES);
+        assert!(engine.waveform_data().iter().all(|&v| v == 0.0));
     }
 }

@@ -28,6 +28,9 @@ pub enum Panel {
     Main,
     Eq,
     Playlist,
+    /// Borderless, screen-sized oscilloscope window (double-click the main
+    /// window's visualization area to open it).
+    Visualizer,
 }
 
 /// Arguments passed to the draw callback for one frame. `width`/`height` are
@@ -65,6 +68,8 @@ pub enum UiEvent {
     PointerMove { panel: Panel, x: i32, y: i32 },
     /// The left button was released on the panel.
     PointerUp { panel: Panel, x: i32, y: i32 },
+    /// Two left presses on the same spot within 400 ms.
+    DoubleClick { panel: Panel, x: i32, y: i32 },
     /// A key press while a window is focused.
     Key(char),
     /// The user closed one of the windows.
@@ -112,6 +117,7 @@ fn panel_index(panel: Panel) -> usize {
         Panel::Main => 0,
         Panel::Eq => 1,
         Panel::Playlist => 2,
+        Panel::Visualizer => 3,
     }
 }
 
@@ -163,6 +169,12 @@ pub struct ShellApp<R: PanelRenderer> {
     /// carries all descendants; dragging a non-main child detaches it first.
     dock_parent: HashMap<Panel, Panel>,
     last_cursor: (f64, f64),
+    /// Used to synthesise double-clicks from winit's raw mouse presses.
+    last_click: Option<(WindowId, i32, i32, std::time::Instant)>,
+    /// Physical size of the primary monitor, for the fullscreen visualizer.
+    screen_size: (u32, u32),
+    /// Monitor DPI scale, used to size the visualizer in logical pixels.
+    screen_scale: u32,
 }
 
 impl<R: PanelRenderer> ShellApp<R> {
@@ -229,10 +241,25 @@ impl<R: PanelRenderer> ShellApp<R> {
         (lw, lh): (u32, u32),
         position: (i32, i32),
     ) {
+        let visualizer = panel == Panel::Visualizer;
+        let scale = self.min_scale.max(self.screen_scale.max(1));
+        // The fullscreen scope covers the primary monitor: a borderless
+        // window at (0,0) sized in physical pixels, with logical size chosen
+        // so the framebuffer matches the softbuffer surface exactly.
+        let (lw, lh, position) = if visualizer {
+            (
+                (self.screen_size.0 / scale).max(320),
+                (self.screen_size.1 / scale).max(200),
+                (0, 0),
+            )
+        } else {
+            (lw, lh, position)
+        };
         let attrs = Window::default_attributes()
             .with_title(title)
             .with_decorations(false)
             .with_resizable(false)
+            .with_visible(!visualizer)
             .with_position(Position::Logical(LogicalPosition::new(
                 position.0 as f64,
                 position.1 as f64,
@@ -274,6 +301,7 @@ impl<R: PanelRenderer> ShellApp<R> {
         let id = window.id();
         self.id_to_panel.insert(id, panel);
         self.panel_to_id.insert(panel, id);
+        self.panel_visible.insert(panel, !visualizer);
         self.surfaces.insert(
             id,
             (
@@ -314,7 +342,7 @@ impl<R: PanelRenderer> ShellApp<R> {
     }
 
     fn sync_visibility(&mut self) {
-        for panel in [Panel::Main, Panel::Eq, Panel::Playlist] {
+        for panel in [Panel::Main, Panel::Eq, Panel::Playlist, Panel::Visualizer] {
             let desired = self.renderer.panel_visible(panel);
             let prev = self.panel_visible.entry(panel).or_insert(true);
             if *prev != desired {
@@ -353,8 +381,14 @@ impl<R: PanelRenderer> ShellApp<R> {
             .get(&id)
             .map(|(_, ps)| ps.pos)
             .unwrap_or((0, 0));
-        let title_h = if panel == Panel::Playlist { 20.0 } else { 14.0 };
-        if ly > title_h {
+        let title_h = if panel == Panel::Playlist {
+            20.0
+        } else if panel == Panel::Visualizer {
+            0.0
+        } else {
+            14.0
+        };
+        if panel == Panel::Visualizer || ly > title_h {
             self.body_press = Some(id);
             self.events.push(UiEvent::PointerDown {
                 panel,
@@ -364,7 +398,9 @@ impl<R: PanelRenderer> ShellApp<R> {
             return;
         }
         // Close hotspot in the top-right corner of the drawn title bar.
-        if lx >= (lw.saturating_sub(16)) as f64 {
+        // The fullscreen visualizer has no title bar; its clicks are handled
+        // by the app (click / double-click / Esc to exit).
+        if panel != Panel::Visualizer && lx >= (lw.saturating_sub(16)) as f64 {
             self.close_panel(event_loop, panel);
             return;
         }
@@ -522,9 +558,14 @@ impl<R: PanelRenderer> ShellApp<R> {
             self.events.push(UiEvent::Quit);
             event_loop.exit();
         } else {
+            if panel == Panel::Visualizer {
+                // Esc / close on the scope: hide it but keep the app alive.
+                self.events.push(UiEvent::Key('\u{1b}'));
+            } else {
+                self.events.push(UiEvent::PanelClosed(panel));
+            }
             self.set_panel_visible(panel, false);
             self.panel_visible.insert(panel, false);
-            self.events.push(UiEvent::PanelClosed(panel));
         }
     }
 }
@@ -536,6 +577,11 @@ impl<R: PanelRenderer> ApplicationHandler for ShellApp<R> {
         }
         // Stagger the three windows in logical pixels (scaled by DPI inside
         // create_panel) instead of stacking them all at origin.
+        if let Some(monitor) = event_loop.primary_monitor() {
+            let size = monitor.size();
+            self.screen_size = (size.width, size.height);
+            self.screen_scale = monitor.scale_factor().round().max(1.0) as u32;
+        }
         self.create_panel(event_loop, Panel::Main, "WAMP", (275, 116), (60, 60));
         self.create_panel(
             event_loop,
@@ -550,6 +596,17 @@ impl<R: PanelRenderer> ApplicationHandler for ShellApp<R> {
             "WAMP Playlist",
             (275, 232),
             (355, 60),
+        );
+        let scope_scale = self.min_scale.max(self.screen_scale.max(1));
+        self.create_panel(
+            event_loop,
+            Panel::Visualizer,
+            "WAMP Visualizer",
+            (
+                (self.screen_size.0 / scope_scale).max(320),
+                (self.screen_size.1 / scope_scale).max(200),
+            ),
+            (0, 0),
         );
     }
 
@@ -604,6 +661,28 @@ impl<R: PanelRenderer> ApplicationHandler for ShellApp<R> {
                 ..
             } => {
                 self.handle_title_press(event_loop, id, panel);
+                if let Some((lx, ly)) = self.logical_cursor(id) {
+                    let (px, py) = (lx as i32, ly as i32);
+                    let now = std::time::Instant::now();
+                    let double = matches!(
+                        self.last_click,
+                        Some((last_id, cx, cy, t))
+                            if last_id == id
+                                && (cx - px).abs() <= 4
+                                && (cy - py).abs() <= 4
+                                && now.duration_since(t) < std::time::Duration::from_millis(400)
+                    );
+                    if double {
+                        self.events.push(UiEvent::DoubleClick {
+                            panel,
+                            x: px,
+                            y: py,
+                        });
+                        self.last_click = None;
+                    } else {
+                        self.last_click = Some((id, px, py, now));
+                    }
+                }
             }
             WindowEvent::MouseInput {
                 state: winit::event::ElementState::Released,
@@ -623,7 +702,11 @@ impl<R: PanelRenderer> ApplicationHandler for ShellApp<R> {
                 self.finish_drag();
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if let Some(text) = event.text.as_deref() {
+                if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) =
+                    event.logical_key
+                {
+                    self.events.push(UiEvent::Key('\u{1b}'));
+                } else if let Some(text) = event.text.as_deref() {
                     if let Some(ch) = text.chars().next() {
                         self.events.push(UiEvent::Key(ch));
                     }
@@ -705,6 +788,9 @@ pub fn run<R: PanelRenderer + 'static>(
         panel_visible: HashMap::new(),
         dock_parent: HashMap::new(),
         last_cursor: (0.0, 0.0),
+        last_click: None,
+        screen_size: (1920, 1080),
+        screen_scale: 1,
     };
     event_loop.run_app(&mut app)
 }

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use wamp_skin::{Rgb8, SkinParser};
-use wamp_ui::viewport::{render_eq, render_main, render_playlist, UiState};
+use wamp_ui::viewport::{render_eq, render_main, render_playlist, render_visualizer, UiState};
 
 fn save(fb: &wamp_ui::Framebuffer, name: &str) {
     let mut img = image::RgbaImage::new(fb.width, fb.height);
@@ -52,6 +52,7 @@ fn main() {
         ],
         selected_row: 1,
         playlist_summary: "4 / 15".into(),
+        waveform: (0..1024).map(|i| (i as f32 * 0.08).sin() * 0.8).collect(),
         ..Default::default()
     };
     let _ = Rgb8::TRANSPARENCY_KEY;
@@ -60,5 +61,9 @@ fn main() {
     save(
         &render_playlist(&skin, &st, 275, 232, 2),
         "dump_playlist.png",
+    );
+    save(
+        &render_visualizer(&skin, &st, 640, 360, 2),
+        "dump_visualizer.png",
     );
 }
